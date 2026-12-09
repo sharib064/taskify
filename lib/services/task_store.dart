@@ -22,15 +22,24 @@ class TaskStore {
   Future<void> saveTasks(List<Task> tasks) =>
       _writeJsonList(_tasksKey, [for (final t in tasks) t.toJson()]);
 
-  /// Reminder settings, one per slot, falling back to defaults.
+  /// Reminder settings: the four built-in ones (defaults if never saved),
+  /// then any custom ones in the order they were added.
   List<Reminder> loadReminders() {
-    final saved = {
-      for (final r in _readJsonList(_remindersKey, Reminder.fromJson).nonNulls)
-        r.slot: r,
+    final saved = _readJsonList(
+      _remindersKey,
+      Reminder.fromJson,
+    ).nonNulls.toList();
+    final bySlot = {
+      for (final r in saved)
+        if (r.slot != null) r.slot!: r,
     };
+    final seenIds = <int>{};
     return [
       for (final slot in ReminderSlot.values)
-        saved[slot] ?? Reminder.byDefault(slot),
+        bySlot[slot] ?? Reminder.byDefault(slot),
+      // A repeated id would make two reminders replace each other.
+      for (final r in saved)
+        if (r.isCustom && seenIds.add(r.id)) r,
     ];
   }
 

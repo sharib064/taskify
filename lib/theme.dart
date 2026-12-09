@@ -41,4 +41,11 @@ abstract final class AppTheme {
     ReminderSlot.evening => Icons.nights_stay_rounded,
     ReminderSlot.night => Icons.bedtime_rounded,
   };
+
+  /// Accent for any reminder: its slot's colour, or the app teal if custom.
+  static Color reminderColor(Reminder r) =>
+      r.slot == null ? seed : slotColor(r.slot!);
+
+  static IconData reminderIcon(Reminder r) =>
+      r.slot == null ? Icons.alarm_rounded : slotIcon(r.slot!);
 }

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/reminder.dart';
 import '../services/reminder_service.dart';
 import '../theme.dart';
+import '../widgets/reminder_editor_sheet.dart';
 
 /// Lets the user switch each reminder on or off and pick its time.
 class RemindersScreen extends StatefulWidget {
@@ -45,21 +46,53 @@ class _RemindersScreenState extends State<RemindersScreen> {
 
   void _update(int index, Reminder reminder) {
     setState(() => _reminders[index] = reminder);
-    widget.onChanged(List.unmodifiable(_reminders));
+    _publish();
   }
 
-  Future<void> _pickTime(int index) async {
+  void _publish() => widget.onChanged(List.unmodifiable(_reminders));
+
+  /// Built-in reminders change just their time; custom ones open the editor.
+  Future<void> _open(int index) async {
     final r = _reminders[index];
+    if (r.isCustom) return _edit(index);
     final picked = await showTimePicker(
       context: context,
       initialTime: TimeOfDay(hour: r.hour, minute: r.minute),
-      helpText: '${r.slot.label} reminder',
+      helpText: '${r.label} reminder',
     );
     if (picked == null || !mounted) return;
     _update(
       index,
       r.copyWith(hour: picked.hour, minute: picked.minute, enabled: true),
     );
+  }
+
+  Future<void> _edit(int index) async {
+    final result = await showReminderEditor(
+      context,
+      existing: _reminders[index],
+      newId: 0,
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      if (result.delete) {
+        _reminders.removeAt(index);
+      } else {
+        _reminders[index] = result.reminder!;
+      }
+    });
+    _publish();
+  }
+
+  Future<void> _add() async {
+    final result = await showReminderEditor(
+      context,
+      newId: Reminder.nextCustomId(_reminders),
+    );
+    final reminder = result?.reminder;
+    if (reminder == null || !mounted) return;
+    setState(() => _reminders.add(reminder));
+    _publish();
   }
 
   @override
@@ -95,12 +128,25 @@ class _RemindersScreenState extends State<RemindersScreen> {
           ],
           for (final (i, r) in _reminders.indexed) ...[
             _ReminderCard(
+              key: ValueKey(r.id),
               reminder: r,
-              onPickTime: () => _pickTime(i),
+              onTap: () => _open(i),
               onToggle: (on) => _update(i, r.copyWith(enabled: on)),
             ),
             const SizedBox(height: 12),
           ],
+          if (_reminders.where((r) => r.isCustom).length < Reminder.maxCustom)
+            OutlinedButton.icon(
+              onPressed: _add,
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(56),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radius),
+                ),
+              ),
+              icon: const Icon(Icons.add_alarm_rounded),
+              label: const Text('Add custom reminder'),
+            ),
         ],
       ),
     );
@@ -109,13 +155,14 @@ class _RemindersScreenState extends State<RemindersScreen> {
 
 class _ReminderCard extends StatelessWidget {
   const _ReminderCard({
+    super.key,
     required this.reminder,
-    required this.onPickTime,
+    required this.onTap,
     required this.onToggle,
   });
 
   final Reminder reminder;
-  final VoidCallback onPickTime;
+  final VoidCallback onTap;
   final ValueChanged<bool> onToggle;
 
   @override
@@ -123,7 +170,7 @@ class _ReminderCard extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final r = reminder;
-    final accent = AppTheme.slotColor(r.slot);
+    final accent = AppTheme.reminderColor(r);
     final radius = BorderRadius.circular(AppTheme.radius);
     return AnimatedOpacity(
       duration: const Duration(milliseconds: 200),
@@ -132,7 +179,7 @@ class _ReminderCard extends StatelessWidget {
         color: colors.surfaceContainerHigh,
         borderRadius: radius,
         child: InkWell(
-          onTap: onPickTime,
+          onTap: onTap,
           borderRadius: radius,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 12, 16),
@@ -145,7 +192,7 @@ class _ReminderCard extends StatelessWidget {
                     color: accent.withValues(alpha: 0.16),
                     borderRadius: BorderRadius.circular(16),
                   ),
-                  child: Icon(AppTheme.slotIcon(r.slot), color: accent),
+                  child: Icon(AppTheme.reminderIcon(r), color: accent),
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -153,7 +200,7 @@ class _ReminderCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        r.slot.label,
+                        r.label,
                         style: theme.textTheme.labelLarge?.copyWith(
                           color: colors.onSurfaceVariant,
                         ),
@@ -168,7 +215,7 @@ class _ReminderCard extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        r.slot.description,
+                        r.description,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: colors.onSurfaceVariant,
                         ),

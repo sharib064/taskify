@@ -8,9 +8,11 @@ import '../models/reminder.dart';
 import '../models/task.dart';
 import '../services/reminder_plan.dart';
 import '../services/reminder_service.dart';
+import '../services/suggestions.dart';
 import '../services/task_store.dart';
 import '../theme.dart';
 import '../widgets/add_task_sheet.dart';
+import '../widgets/leftover_sheet.dart';
 import 'insights_screen.dart';
 import 'reminders_screen.dart';
 
@@ -49,7 +51,15 @@ class _HomeScreenState extends State<HomeScreen> {
     return _all.where((t) => t.isOnListFor(today)).toList();
   }
 
-  int get _openCount => _all.where((t) => !t.done).length;
+  /// Open tasks on today's list. Leftovers from earlier days don't count until
+  /// the user adds them, so they don't trigger check-in reminders.
+  int get _openCount => _tasks.where((t) => !t.done).length;
+
+  /// Unfinished tasks from earlier days that the user hasn't dealt with.
+  List<Task> get _leftovers {
+    final today = dayOf(widget.clock());
+    return _all.where((t) => t.isLeftover(today)).toList();
+  }
 
   @override
   void initState() {
@@ -103,8 +113,35 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _add(String title) => _setTasks([
     ..._all,
-    Task(id: _uuid.v4(), title: title, date: dayOf(widget.clock())),
+    Task(id: _uuid.v4(), title: tidyTitle(title), date: dayOf(widget.clock())),
   ]);
+
+  /// Adds a fresh copy of each of [picked] to today (unless today's list
+  /// already has that title) and marks the originals as dealt with. The
+  /// originals stay in the history as not done.
+  void _addLeftovers(List<Task> picked) {
+    final today = dayOf(widget.clock());
+    final onList = {for (final t in _tasks) titleKey(t.title)};
+    final ids = {for (final t in picked) t.id};
+    _setTasks([
+      for (final t in _all) ids.contains(t.id) ? t.asSettled() : t,
+      for (final t in picked)
+        if (onList.add(titleKey(t.title)))
+          Task(id: _uuid.v4(), title: tidyTitle(t.title), date: today),
+    ]);
+  }
+
+  void _skipLeftovers(List<Task> picked) {
+    final ids = {for (final t in picked) t.id};
+    _setTasks([for (final t in _all) ids.contains(t.id) ? t.asSettled() : t]);
+  }
+
+  void _reviewLeftovers() => showLeftoverSheet(
+    context,
+    tasks: _leftovers,
+    onAdd: _addLeftovers,
+    onSkip: _skipLeftovers,
+  );
 
   void _toggle(Task task) => _setTasks([
     for (final t in _all) t.id == task.id ? t.toggled(widget.clock()) : t,
@@ -153,8 +190,17 @@ class _HomeScreenState extends State<HomeScreen> {
     ),
   );
 
-  void _openAddSheet({bool listenNow = false}) =>
-      showAddTaskSheet(context, onAdd: _add, listenNow: listenNow);
+  void _openAddSheet({bool listenNow = false}) => showAddTaskSheet(
+    context,
+    onAdd: _add,
+    listenNow: listenNow,
+    suggester: TitleSuggester(_all),
+    // Already planned for today, or waiting in the leftovers banner.
+    exclude: {
+      for (final t in _tasks) titleKey(t.title),
+      for (final t in _leftovers) titleKey(t.title),
+    },
+  );
 
   /// "Next nudge at 6:00 PM", or why there is none.
   String _nudgeLabel(DateTime now) {
@@ -163,7 +209,7 @@ class _HomeScreenState extends State<HomeScreen> {
       now: now,
       openTasks: _openCount,
       reminders: _reminders,
-    ).where((p) => p.slot.isCheckIn).map((p) => p.at).toList()..sort();
+    ).where((p) => p.isCheckIn).map((p) => p.at).toList()..sort();
     if (checkIns.isEmpty) return 'Check-in reminders are off';
     final next = checkIns.first;
     final time = TimeOfDay.fromDateTime(next).format(context);
@@ -177,6 +223,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final now = widget.clock();
     final today = dayOf(now);
     final tasks = _tasks;
+    final leftovers = _leftovers;
     final open = tasks.where((t) => !t.done).toList();
     final done = tasks.where((t) => t.done).toList();
 
@@ -194,6 +241,14 @@ class _HomeScreenState extends State<HomeScreen> {
                       onReminders: _openReminders,
                     ),
                   ),
+                  if (leftovers.isNotEmpty)
+                    SliverToBoxAdapter(
+                      child: _LeftoverBanner(
+                        tasks: leftovers,
+                        onAddAll: () => _addLeftovers(leftovers),
+                        onReview: _reviewLeftovers,
+                      ),
+                    ),
                   if (tasks.isEmpty)
                     SliverFillRemaining(
                       hasScrollBody: false,
@@ -327,6 +382,94 @@ class _Header extends StatelessWidget {
             icon: const Icon(Icons.notifications_none_rounded),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Offers to bring unfinished tasks from earlier days into today.
+class _LeftoverBanner extends StatelessWidget {
+  const _LeftoverBanner({
+    required this.tasks,
+    required this.onAddAll,
+    required this.onReview,
+  });
+
+  final List<Task> tasks;
+  final VoidCallback onAddAll;
+  final VoidCallback onReview;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final count = tasks.length;
+    final preview = tasks.take(2).map((t) => t.title).join(', ');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.secondaryContainer,
+          borderRadius: BorderRadius.circular(AppTheme.radius),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.history_rounded,
+                    color: colors.onSecondaryContainer,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      count == 1
+                          ? '1 unfinished task from earlier'
+                          : '$count unfinished tasks from earlier',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: colors.onSecondaryContainer,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(34, 2, 8, 0),
+                child: Text(
+                  count > 2 ? '$preview and ${count - 2} more' : preview,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSecondaryContainer,
+                  ),
+                ),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: onReview,
+                    style: TextButton.styleFrom(
+                      foregroundColor: colors.onSecondaryContainer,
+                    ),
+                    child: const Text('Choose'),
+                  ),
+                  TextButton(
+                    onPressed: onAddAll,
+                    style: TextButton.styleFrom(
+                      foregroundColor: colors.onSecondaryContainer,
+                    ),
+                    child: Text(count == 1 ? 'Add to today' : 'Add all'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -681,7 +824,7 @@ class _Chip extends StatelessWidget {
     final colors = theme.colorScheme;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: colors.tertiaryContainer,
+        color: colors.secondaryContainer,
         borderRadius: BorderRadius.circular(8),
       ),
       child: Padding(
@@ -689,12 +832,12 @@ class _Chip extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 14, color: colors.onTertiaryContainer),
+            Icon(icon, size: 14, color: colors.onSecondaryContainer),
             const SizedBox(width: 4),
             Text(
               label,
               style: theme.textTheme.labelSmall?.copyWith(
-                color: colors.onTertiaryContainer,
+                color: colors.onSecondaryContainer,
                 fontWeight: FontWeight.w600,
               ),
             ),

@@ -45,11 +45,36 @@ void main() {
 
     expect(loaded.map((t) => t.id), ['1', '2', '3', '4']);
     expect(loaded.last.completedDay, today);
+    // Older unfinished work isn't on the list until the user adds it.
     expect(loaded.where((t) => t.isOnListFor(today)).map((t) => t.id), [
-      '1',
       '3',
       '4',
     ]);
+    expect(loaded.where((t) => t.isLeftover(today)).map((t) => t.id), ['1']);
+  });
+
+  test('a settled task stops being a leftover and survives a reload', () async {
+    final store = await _store();
+    final open = Task(id: '1', title: 'Old open', date: yesterday);
+    await store.saveTasks([open, open.asSettled().toggled(today)]);
+
+    final loaded = store.loadTasks();
+
+    expect(loaded.first.isLeftover(today), isTrue);
+    expect(loaded.last.settled, isTrue);
+    expect(loaded.last.isLeftover(today), isFalse);
+    // Toggling keeps it settled.
+    expect(loaded.last.toggled(today).settled, isTrue);
+    expect(open.asSettled().isLeftover(today), isFalse);
+  });
+
+  test('titles get a capital first letter and nothing else changes', () {
+    expect(tidyTitle('call the bank'), 'Call the bank');
+    expect(tidyTitle('  buy iPhone case '), 'Buy iPhone case');
+    expect(tidyTitle('Already fine'), 'Already fine');
+    expect(tidyTitle('3 emails to send'), '3 emails to send');
+    expect(tidyTitle('éclair run'), 'Éclair run');
+    expect(tidyTitle('   '), '');
   });
 
   test('reopening a task clears when it was finished', () {
@@ -81,5 +106,56 @@ void main() {
       (r) => r.slot == ReminderSlot.evening,
     );
     expect((evening.hour, evening.minute, evening.enabled), (19, 30, false));
+  });
+
+  test('custom reminders are saved after the built-in ones', () async {
+    final store = await _store();
+    final custom = const Reminder.custom(
+      id: 100,
+      name: 'After lunch',
+      hour: 14,
+      minute: 30,
+      onlyWhenOpen: false,
+    );
+    await store.saveReminders([...store.loadReminders(), custom]);
+
+    final loaded = store.loadReminders();
+
+    expect(loaded, hasLength(5));
+    expect(loaded.take(4).map((r) => r.slot), ReminderSlot.values);
+    final back = loaded.last;
+    expect(back.isCustom, isTrue);
+    expect(
+      (back.id, back.name, back.hour, back.minute, back.onlyWhenOpen),
+      (100, 'After lunch', 14, 30, false),
+    );
+  });
+
+  test('reminders saved before custom ones existed still load', () async {
+    final store = await _store({
+      'reminders.v1':
+          '[{"slot":"night","hour":22,"minute":15,"enabled":false}]',
+    });
+
+    final loaded = store.loadReminders();
+
+    expect(loaded, hasLength(4));
+    final night = loaded.last;
+    expect((night.hour, night.minute, night.enabled), (22, 15, false));
+    expect(loaded.first.hour, ReminderSlot.morning.defaultHour);
+  });
+
+  test('bad or duplicate custom reminders are dropped', () async {
+    final store = await _store({
+      'reminders.v1':
+          '[{"id":100,"hour":9,"minute":0},'
+          '{"id":100,"hour":10,"minute":0},'
+          '{"id":2,"hour":11,"minute":0},'
+          '{"id":101,"minute":0}]',
+    });
+
+    final custom = store.loadReminders().where((r) => r.isCustom).toList();
+
+    expect(custom.map((r) => (r.id, r.hour)), [(100, 9)]);
   });
 }

@@ -2,27 +2,46 @@ import 'package:material_ui/material_ui.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
+import '../services/suggestions.dart';
 import '../theme.dart';
 
 /// Opens a bottom sheet for adding tasks by typing or speaking.
 ///
 /// The sheet stays open after each task so several can be added in a row.
 /// With [listenNow] it starts listening straight away.
+///
+/// Past task titles from [suggester] are offered as one-tap chips, except those
+/// whose [titleKey] is in [exclude] (already planned).
 Future<void> showAddTaskSheet(
   BuildContext context, {
   required ValueChanged<String> onAdd,
+  required TitleSuggester suggester,
+  Set<String> exclude = const {},
   bool listenNow = false,
 }) => showModalBottomSheet<void>(
   context: context,
   isScrollControlled: true,
   showDragHandle: true,
-  builder: (_) => AddTaskSheet(onAdd: onAdd, listenNow: listenNow),
+  builder: (_) => AddTaskSheet(
+    onAdd: onAdd,
+    suggester: suggester,
+    exclude: exclude,
+    listenNow: listenNow,
+  ),
 );
 
 class AddTaskSheet extends StatefulWidget {
-  const AddTaskSheet({super.key, required this.onAdd, this.listenNow = false});
+  const AddTaskSheet({
+    super.key,
+    required this.onAdd,
+    required this.suggester,
+    this.exclude = const {},
+    this.listenNow = false,
+  });
 
   final ValueChanged<String> onAdd;
+  final TitleSuggester suggester;
+  final Set<String> exclude;
   final bool listenNow;
 
   @override
@@ -38,6 +57,9 @@ class _AddTaskSheetState extends State<AddTaskSheet> {
   /// Bumped per listen session and per submit, so stale results are dropped.
   int _session = 0;
   int _added = 0;
+
+  /// Titles added while this sheet is open, so they stop being suggested.
+  final _addedKeys = <String>{};
   String? _voiceError;
 
   @override
@@ -124,8 +146,10 @@ class _AddTaskSheetState extends State<AddTaskSheet> {
     });
   }
 
-  void _submit() {
-    final title = _controller.text.trim();
+  void _submit() => _commit(_controller.text.trim());
+
+  /// Adds [title] as a task and gets the sheet ready for the next one.
+  void _commit(String title) {
     if (title.isEmpty) return;
     _session++;
     if (_listening) {
@@ -134,6 +158,7 @@ class _AddTaskSheetState extends State<AddTaskSheet> {
       _listening = false;
     }
     widget.onAdd(title);
+    _addedKeys.add(titleKey(title));
     _controller.clear();
     setState(() => _added++);
     _focus.requestFocus();
@@ -226,6 +251,18 @@ class _AddTaskSheetState extends State<AddTaskSheet> {
               ],
             ),
           ],
+          // Re-ranks as the user types, so it doubles as autocomplete.
+          ListenableBuilder(
+            listenable: _controller,
+            builder: (context, _) {
+              final titles = widget.suggester.suggest(
+                exclude: {...widget.exclude, ..._addedKeys},
+                query: _controller.text,
+              );
+              if (titles.isEmpty) return const SizedBox.shrink();
+              return _Suggestions(titles: titles, onPick: _commit);
+            },
+          ),
           const SizedBox(height: 20),
           Row(
             children: [
@@ -249,6 +286,50 @@ class _AddTaskSheetState extends State<AddTaskSheet> {
                 ),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A scrolling row of past task titles; tapping one adds it.
+class _Suggestions extends StatelessWidget {
+  const _Suggestions({required this.titles, required this.onPick});
+
+  final List<String> titles;
+  final ValueChanged<String> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'From your past tasks',
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final title in titles) ...[
+                  ActionChip(
+                    avatar: const Icon(Icons.history_rounded, size: 18),
+                    label: Text(title),
+                    onPressed: () => onPick(title),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ],
+            ),
           ),
         ],
       ),

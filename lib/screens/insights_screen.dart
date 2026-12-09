@@ -577,7 +577,8 @@ class _HistoryTile extends StatelessWidget {
       if (task.completedDay case final day? when day.isAfter(task.date))
         'Done ${DateFormat('d MMM').format(day)}'
       else if (!task.done && task.date.isBefore(today))
-        'Still open',
+        // Settled: added to a later day or skipped, so no longer pending.
+        task.settled ? 'Not finished' : 'Still open',
     ];
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),

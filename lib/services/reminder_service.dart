@@ -141,14 +141,14 @@ class ReminderService {
       reminders: wanted.reminders,
     );
     final key = [
-      for (final p in plan) (p.slot, p.at, p.title, p.body, p.repeatDaily),
+      for (final p in plan) (p.id, p.at, p.title, p.body, p.repeatDaily),
     ];
     if (listEquals(key, _scheduledKey)) return;
     _scheduledKey = null; // Unknown until this run finishes.
     await _plugin.cancelAll();
     for (final p in plan) {
       await _plugin.zonedSchedule(
-        id: p.slot.notificationId,
+        id: p.id,
         scheduledDate: tz.TZDateTime(
           tz.local,
           p.at.year,

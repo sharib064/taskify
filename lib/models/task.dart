@@ -6,6 +6,7 @@ class Task {
     required this.date,
     this.done = false,
     this.completedAt,
+    this.settled = false,
   });
 
   final String id;
@@ -19,13 +20,20 @@ class Task {
   /// before this was recorded.
   final DateTime? completedAt;
 
+  /// True once the user has dealt with this task after its day passed
+  /// unfinished: added again to a later day, or skipped. A settled task is no
+  /// longer offered as a leftover but stays in the history as not done.
+  final bool settled;
+
   /// The day the task was finished, assuming its planned day if unknown.
   DateTime? get completedDay => done ? dayOf(completedAt ?? date) : null;
 
-  /// Whether today's list shows it: open tasks from any day, plus tasks
-  /// planned or finished today. Older finished tasks are history only.
-  bool isOnListFor(DateTime today) =>
-      !done || date == today || completedDay == today;
+  /// Whether today's list shows it: tasks planned or finished today. Older
+  /// tasks are history, or leftovers the user may choose to add again.
+  bool isOnListFor(DateTime today) => date == today || completedDay == today;
+
+  /// An unfinished task from an earlier day the user hasn't dealt with yet.
+  bool isLeftover(DateTime today) => !done && !settled && date.isBefore(today);
 
   /// Ticks the task off at [now], or reopens it.
   Task toggled(DateTime now) => Task(
@@ -34,6 +42,17 @@ class Task {
     date: date,
     done: !done,
     completedAt: done ? null : now,
+    settled: settled,
+  );
+
+  /// This task marked as dealt with.
+  Task asSettled() => Task(
+    id: id,
+    title: title,
+    date: date,
+    done: done,
+    completedAt: completedAt,
+    settled: true,
   );
 
   Map<String, Object?> toJson() => {
@@ -42,6 +61,7 @@ class Task {
     'date': dateKey(date),
     'done': done,
     if (completedAt case final at?) 'completedAt': at.toIso8601String(),
+    if (settled) 'settled': true,
   };
 
   factory Task.fromJson(Map<String, Object?> json) => Task(
@@ -53,7 +73,15 @@ class Task {
       final String at => DateTime.tryParse(at),
       _ => null,
     },
+    settled: json['settled'] as bool? ?? false,
   );
+}
+
+/// [title] trimmed, with its first letter upper-cased: "call mom" becomes
+/// "Call mom". The rest is left as the user wrote it.
+String tidyTitle(String title) {
+  final t = title.trim();
+  return t.isEmpty ? t : t[0].toUpperCase() + t.substring(1);
 }
 
 /// Midnight of the day [time] falls on.
